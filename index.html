@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vida - Océano y Arena</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body,
+        html {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            width: 100%;
+            height: 100%;
+        }
+
+        canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            display: block;
+        }
+
+        #mainCanvas {
+            z-index: 1;
+        }
+
+        #overlayCanvas {
+            z-index: 2;
+            pointer-events: none;
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="mainCanvas"></canvas>
+    <canvas id="overlayCanvas"></canvas>
+
+    <script>
+        // ========== CONFIGURACIÓN ==========
+        const BIRTH_DATE = new Date(2004, 7, 25); // Agosto 25, 2004
+        const LIFE_EXPECTANCY_YEARS = 75;
+        const TOTAL_WEEKS = LIFE_EXPECTANCY_YEARS * 52;
+        const GRID_COLS = 52;
+        const GRID_ROWS = 75;
+
+        // ========== CANVAS SETUP ==========
+        const mainCanvas = document.getElementById('mainCanvas');
+        const overlayCanvas = document.getElementById('overlayCanvas');
+        const mainCtx = mainCanvas.getContext('2d');
+        const overlayCtx = overlayCanvas.getContext('2d');
+
+        let W, H;
+
+        function resizeCanvas() {
+            W = window.innerWidth;
+            H = window.innerHeight;
+            mainCanvas.width = W;
+            mainCanvas.height = H;
+            overlayCanvas.width = W;
+            overlayCanvas.height = H;
+        }
+
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // ========== CÁLCULOS VITALES ==========
+        function weeksLived() {
+            const now = new Date();
+            const diff = now - BIRTH_DATE;
+            return Math.floor(diff / (1000 * 60 * 60 * 24 * 7));
+        }
+
+        function lifeRatio() {
+            return weeksLived() / TOTAL_WEEKS;
+        }
+
+        function getBirthdayWeek() {
+            const firstDayOfYear = new Date(BIRTH_DATE.getFullYear(), 0, 1);
+            const pastDaysOfYear = (BIRTH_DATE - firstDayOfYear) / 86400000;
+            return Math.ceil((pastDaysOfYear + firstDayOfYear.getDay() + 1) / 7);
+        }
+
+        // ========== PERLIN NOISE (Simplified 2D) ==========
+        class SimplexNoise {
+            constructor() {
+                this.p = [];
+                for (let i = 0; i < 256; i++) {
+                    this.p[i] = Math.floor(Math.random() * 256);
+                }
+                this.p = this.p.concat(this.p);
+            }
+
+            fade(t) {
+                return t * t * t * (t * (t * 6 - 15) + 10);
+            }
+
+            lerp(t, a, b) {
+                return a + t * (b - a);
+            }
+
+            grad(hash, x, y) {
+                const h = hash & 15;
+                const u = h < 8 ? x : y;
+                const v = h < 4 ? y : h === 12 || h === 14 ? x : 0;
+                return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v);
+            }
+
+            noise(x, y) {
+                const X = Math.floor(x) & 255;
+                const Y = Math.floor(y) & 255;
+                x -= Math.floor(x);
+                y -= Math.floor(y);
+                const u = this.fade(x);
+                const v = this.fade(y);
+                const a = this.p[X] + Y;
+                const b = this.p[X + 1] + Y;
+                return this.lerp(v,
+                    this.lerp(u, this.grad(this.p[a], x, y), this.grad(this.p[b], x - 1, y)),
+                    this.lerp(u, this.grad(this.p[a + 1], x, y - 1), this.grad(this.p[b + 1], x - 1, y - 1))
+                );
+            }
+        }
+
+        const noise = new SimplexNoise();
+
+        // ========== SAND TEXTURE (Generada una vez) ==========
+        let sandBuffer;
+
+        function generateSandTexture() {
+            const buffer = document.createElement('canvas');
+            buffer.width = W;
+            buffer.height = H;
+            const ctx = buffer.getContext('2d');
+
+            const imageData = ctx.createImageData(W, H);
+            const data = imageData.data;
+
+            for (let y = 0; y < H; y++) {
+                for (let x = 0; x < W; x++) {
+                    const idx = (y * W + x) * 4;
+
+                    // Ruido muy fino para granulado
+                    const grain = noise.noise(x * 0.1, y * 0.1) * 10;
+
+                    // Color base arena
+                    const baseR = 230;
+                    const baseG = 216;
+                    const baseB = 181;
+
+                    data[idx] = Math.min(255, baseR + grain);
+                    data[idx + 1] = Math.min(255, baseG + grain);
+                    data[idx + 2] = Math.min(255, baseB + grain);
+                    data[idx + 3] = 255;
+                }
+            }
+
+            ctx.putImageData(imageData, 0, 0);
+            sandBuffer = buffer;
+        }
+
+        generateSandTexture();
+
+        // ========== OCEAN RENDERING ==========
+        let time = 0;
+
+        function drawOcean(waterHeight) {
+            const imageData = mainCtx.createImageData(W, waterHeight);
+            const data = imageData.data;
+
+            for (let y = 0; y < waterHeight; y++) {
+                for (let x = 0; x < W; x++) {
+                    const idx = (y * W + x) * 4;
+
+                    // Ruido Perlin para olas orgánicas
+                    const noiseScale = 0.003;
+                    const timeScale = 0.0003;
+                    const n = noise.noise(
+                        x * noiseScale + time * timeScale,
+                        y * noiseScale + time * timeScale * 0.5
+                    );
+
+                    // Ola: 0 (valle) a 1 (cresta)
+                    const wave = (n + 1) * 0.5;
+
+                    // Color interpolado
+                    const deepR = 90, deepG = 0, deepB = 0;        // #5a0000
+                    const crestR = 255, crestG = 26, crestB = 26;  // #ff1a1a
+
+                    const r = deepR + (crestR - deepR) * wave;
+                    const g = deepG + (crestG - deepG) * wave;
+                    const b = deepB + (crestB - deepB) * wave;
+
+                    // Respiración global (oscilación lenta)
+                    const breath = Math.sin(time * 0.0005) * 0.15 + 0.85;
+
+                    data[idx] = r * breath;
+                    data[idx + 1] = g * breath;
+                    data[idx + 2] = b * breath;
+                    data[idx + 3] = 255;
+                }
+            }
+
+            mainCtx.putImageData(imageData, 0, 0);
+        }
+
+        // ========== BOUNDARY ==========
+        function drawBoundary(waterHeight) {
+            const gradient = mainCtx.createLinearGradient(0, waterHeight - 20, 0, waterHeight + 20);
+            gradient.addColorStop(0, 'rgba(90, 0, 0, 0)');
+            gradient.addColorStop(0.5, 'rgba(139, 0, 0, 0.3)');
+            gradient.addColorStop(1, 'rgba(230, 216, 181, 0)');
+
+            mainCtx.fillStyle = gradient;
+            mainCtx.fillRect(0, waterHeight - 20, W, 40);
+
+            // Línea irregular
+            mainCtx.strokeStyle = 'rgba(139, 0, 0, 0.2)';
+            mainCtx.lineWidth = 2;
+            mainCtx.beginPath();
+
+            for (let x = 0; x < W; x += 5) {
+                const offset = noise.noise(x * 0.01, time * 0.0001) * 10;
+                const y = waterHeight + offset;
+                if (x === 0) {
+                    mainCtx.moveTo(x, y);
+                } else {
+                    mainCtx.lineTo(x, y);
+                }
+            }
+            mainCtx.stroke();
+        }
+
+        // ========== GRID OVERLAY ==========
+        function drawGrid() {
+            overlayCtx.clearRect(0, 0, W, H);
+            overlayCtx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+            overlayCtx.lineWidth = 0.5;
+
+            const cellW = W / GRID_COLS;
+            const cellH = H / GRID_ROWS;
+
+            // Líneas verticales
+            for (let i = 0; i <= GRID_COLS; i++) {
+                overlayCtx.beginPath();
+                overlayCtx.moveTo(i * cellW, 0);
+                overlayCtx.lineTo(i * cellW, H);
+                overlayCtx.stroke();
+            }
+
+            // Líneas horizontales
+            for (let i = 0; i <= GRID_ROWS; i++) {
+                overlayCtx.beginPath();
+                overlayCtx.moveTo(0, i * cellH);
+                overlayCtx.lineTo(W, i * cellH);
+                overlayCtx.stroke();
+            }
+        }
+
+        // ========== BIRTHDAY LINE ==========
+        function drawBirthdayLine() {
+            const birthdayWeek = getBirthdayWeek();
+            const col = birthdayWeek - 1; // 0-indexed
+            const x = (col / GRID_COLS) * W;
+
+            overlayCtx.strokeStyle = 'rgba(245, 217, 122, 0.3)';
+            overlayCtx.lineWidth = 1;
+            overlayCtx.beginPath();
+            overlayCtx.moveTo(x, 0);
+            overlayCtx.lineTo(x, H);
+            overlayCtx.stroke();
+        }
+
+        // ========== MAIN LOOP ==========
+        function animate() {
+            time++;
+
+            const ratio = lifeRatio();
+            const waterHeight = Math.floor(H * ratio);
+
+            // Clear
+            mainCtx.fillStyle = '#000';
+            mainCtx.fillRect(0, 0, W, H);
+
+            // Draw ocean
+            if (waterHeight > 0) {
+                drawOcean(waterHeight);
+                drawBoundary(waterHeight);
+            }
+
+            // Draw sand
+            if (waterHeight < H) {
+                mainCtx.drawImage(sandBuffer, 0, waterHeight, W, H - waterHeight, 0, waterHeight, W, H - waterHeight);
+            }
+
+            // Grid and birthday (only redraw on resize, but for simplicity redraw each frame)
+            drawGrid();
+            drawBirthdayLine();
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+    </script>
+</body>
+
+</html>

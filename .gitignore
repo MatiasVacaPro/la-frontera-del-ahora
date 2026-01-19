@@ -1,0 +1,18 @@
+# Ignorar archivos de sistema
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Ignorar carpetas temporales
+frames/
+.vscode/
+.idea/
+
+# Ignorar archivos de desarrollo anteriores
+vida.html
+vida_canvas.html
+*.py
+*.sh
+*.plist
+*.mp4
